@@ -43,12 +43,19 @@ function oilFetch_(series, start) {
   const url = 'https://api.eia.gov/v2/seriesid/' + encodeURIComponent(series)
     + '?api_key=' + encodeURIComponent(key) + '&start=' + encodeURIComponent(start)
     + '&sort%5B0%5D%5Bcolumn%5D=period&sort%5B0%5D%5Bdirection%5D=desc&length=5000';
-  const response = UrlFetchApp.fetch(url,{muteHttpExceptions:true});
-  let parsed;
-  try { parsed = JSON.parse(response.getContentText()); } catch (_) { throw new Error('EIA 응답을 해석하지 못했습니다: ' + series); }
-  if (response.getResponseCode() !== 200 || !parsed.response || !Array.isArray(parsed.response.data)) {
-    throw new Error('EIA ' + series + ': ' + (parsed.error && (parsed.error.message || parsed.error) || response.getResponseCode()));
+  let parsed, lastError='';
+  for(let attempt=1;attempt<=3;attempt++) {
+    try {
+      const response=UrlFetchApp.fetch(url,{muteHttpExceptions:true}), code=response.getResponseCode(), body=response.getContentText();
+      try { parsed=JSON.parse(body); } catch (_) { parsed=null; }
+      if(code===200 && parsed && parsed.response && Array.isArray(parsed.response.data)) break;
+      const detail=parsed && parsed.error && (parsed.error.message || parsed.error) || (parsed ? '데이터 형식 오류' : 'JSON 아닌 응답');
+      lastError='HTTP '+code+' · '+String(detail).slice(0,100);
+      if(code>=400 && code<500 && code!==429) break;
+    } catch(e) { lastError=String(e.message||e).slice(0,120); }
+    if(attempt<3) Utilities.sleep(1000*attempt);
   }
+  if(!parsed || !parsed.response || !Array.isArray(parsed.response.data)) throw new Error('EIA '+series+' 수집 실패 (3회 이내): '+lastError);
   const rows = new Map();
   parsed.response.data.forEach(x => { const d=String(x.period||'').slice(0,10), v=oilNum_(x.value); if(/^\d{4}-\d{2}-\d{2}$/.test(d) && v!==null) rows.set(d,v); });
   if (!rows.size) throw new Error('EIA 값이 비었습니다: ' + series);

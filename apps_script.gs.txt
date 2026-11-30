@@ -56,6 +56,7 @@ function doPost(e) {
   if (body.action === 'saveTrades') return out_(saveTrades_(body.account, body.rows));
   if (body.action === 'saveCredit') return out_(saveCredit_(body.rows));
   if (body.action === 'deleteHistory') return out_(deleteHistory_(String(body.d || '')));
+  if (body.action === 'recordHistoryNow') return out_(recordHistoryNow_());
   if (body.action === 'saveHistoryFill') return out_(saveHistoryFill_(body.rows));
   if (body.action === 'resolveTickers') return out_(resolveTickers_(body.items));
   if (body.action === 'deleteTrades') return out_(saveTrades_(body.account, []));
@@ -119,13 +120,36 @@ function recordDaily() {
   const rec = calc_(snap, src.getDataRange().getDisplayValues());
   const sh = histSheet_(ss), last = sh.getLastRow();
   const acc = Object.keys(rec.a || {}).length ? JSON.stringify(rec.a) : '';
-  if (last >= 2 && String(sh.getRange(last, 1).getDisplayValue()) === today) { sh.getRange(last, 1, 1, 7).setValues([[today, rec.t, rec.s, rec.c, rec.p, rec.k, rec.m]]); sh.getRange(last, 9).setValue(acc); }
-  else sh.appendRow([today, rec.t, rec.s, rec.c, rec.p, rec.k, rec.m, '', acc]);
+  const at=Utilities.formatDate(new Date(),'Asia/Seoul','yyyy-MM-dd HH:mm:ss');
+  sh.getRange('J1').setValue('기록시각');
+  if (last >= 2 && String(sh.getRange(last, 1).getDisplayValue()) === today) { sh.getRange(last, 1, 1, 7).setValues([[today, rec.t, rec.s, rec.c, rec.p, rec.k, rec.m]]); sh.getRange(last, 9, 1, 2).setValues([[acc,at]]); }
+  else sh.appendRow([today, rec.t, rec.s, rec.c, rec.p, rec.k, rec.m, '', acc, at]);
+}
+// 화면 버튼: 예약 실행과 별도로 현재 시트 값으로 오늘 기록을 갱신한다.
+function recordHistoryNow_() {
+  const lock=LockService.getScriptLock(); lock.waitLock(25000);
+  try {
+    const today=Utilities.formatDate(new Date(),'Asia/Seoul','yyyy-MM-dd');
+    const at=Utilities.formatDate(new Date(),'Asia/Seoul','yyyy-MM-dd HH:mm:ss');
+    const d=load_().data, snap=d&&d.snapshot;
+    if(!snap||!snap.holdings||!snap.holdings.length) return {ok:false,error:'보유 현황이 서버에 없습니다. 계좌 관리에서 지금 서버로 저장을 먼저 눌러 주세요.'};
+    const ss=SpreadsheetApp.openById(SHEET_ID);
+    SpreadsheetApp.flush();
+    const src=ss.getSheets().filter(x=>x.getSheetId()===0)[0]||ss.getSheets()[0];
+    const rec=calc_(snap,src.getDataRange().getDisplayValues());
+    const sh=histSheet_(ss),last=sh.getLastRow();
+    sh.getRange('J1').setValue('기록시각');
+    const row=[today,rec.t,rec.s,rec.c,rec.p,rec.k,rec.m,'',Object.keys(rec.a||{}).length?JSON.stringify(rec.a):'',at];
+    let ix=0;
+    if(last>=2){const dates=sh.getRange(2,1,last-1,1).getDisplayValues();ix=dates.findIndex(r=>String(r[0])===today)+2;}
+    if(ix>=2) sh.getRange(ix,1,1,row.length).setValues([row]); else sh.appendRow(row);
+    return {ok:true,date:today,at,record:rec};
+  } finally {lock.releaseLock();}
 }
 function readHistory_() {
   const sh = SpreadsheetApp.openById(SHEET_ID).getSheetByName(HIST_NAME), out = {};
   if (!sh || sh.getLastRow() < 2) return out;
-  sh.getRange(2, 1, sh.getLastRow() - 1, 9).getDisplayValues().forEach(r => { if (/^\d{4}-\d{2}-\d{2}$/.test(r[0])) { out[r[0]] = {t: num_(r[1]), s: num_(r[2]), c: num_(r[3]), p: num_(r[4]), k: num_(r[5]), m: num_(r[6]) || 0}; if (String(r[7]).trim() === '복원') out[r[0]].r = 1; if (r[8]) { try { out[r[0]].a = JSON.parse(r[8]); } catch (e) {} } } });
+  sh.getRange(2, 1, sh.getLastRow() - 1, 10).getDisplayValues().forEach(r => { if (/^\d{4}-\d{2}-\d{2}$/.test(r[0])) { out[r[0]] = {t: num_(r[1]), s: num_(r[2]), c: num_(r[3]), p: num_(r[4]), k: num_(r[5]), m: num_(r[6]) || 0}; if (String(r[7]).trim() === '복원') out[r[0]].r = 1; if (r[8]) { try { out[r[0]].a = JSON.parse(r[8]); } catch (e) {} } if(r[9]) out[r[0]].at=r[9]; } });
   return out;
 }
 /* 대시보드의 "기록 지우기": 그 날짜의 행을 '기록' 탭에서 지운다 */

@@ -1194,6 +1194,19 @@ function recordHistory(C) {
   if (old && old.t === rec.t && old.p === rec.p && old.m === rec.m) return;
   H[today] = rec; try { localStorage.setItem(HIST_LS, JSON.stringify(H)); } catch (e) {}
 }
+let historyNowBusy=false;
+async function recordHistoryNow() {
+  if(historyNowBusy) return;
+  if(!getSync()) { state.histMsg='기기 간 동기화(Apps Script 주소·비밀번호)를 먼저 설정해 주세요.'; render(); return; }
+  historyNowBusy=true; state.histMsg='현재 시트 값으로 기록하는 중…'; render();
+  try {
+    const j=await sheetPost({action:'recordHistoryNow'});
+    const H=loadHist(); H[j.date]=Object.assign({},j.record,{at:j.at});
+    localStorage.setItem(HIST_LS,JSON.stringify(H));
+    state.histMsg=j.date+' '+j.at.slice(11)+' 기준으로 시트에 기록했습니다. 오늘 기록이 있으면 갱신했습니다.';
+  } catch(e) { state.histMsg='현재 기록 실패: '+(e&&e.message?e.message:e)+' · Apps Script 코드 저장 및 새 버전 배포를 확인해 주세요.'; }
+  finally { historyNowBusy=false; render(); }
+}
 const shortKRW = v => { const a = Math.abs(v), s = v < 0 ? '−' : ''; return a >= 1e8 ? s + (a / 1e8).toFixed(a >= 1e9 ? 1 : 2).replace(/\.?0+$/, '') + '억' : a >= 1e4 ? s + Math.round(a / 1e4).toLocaleString('ko-KR') + '만' : s + Math.round(a).toLocaleString('ko-KR'); };
 /* ===== 올해 기록 복원 (별도 기능) =====
    거래내역으로 날짜별 보유 수량을 다시 계산하고, 그날 종가(GOOGLEFINANCE)·환율을 곱해 빠진 날의 기록을 만든다.
@@ -1343,6 +1356,9 @@ function renderHistory(parent, ids, label) {
   const card = mk('div', {class: 'card history-card'}, parent), hh = mk('div', {class: 'sec-h'}, card); mk('h2', {}, hh, '기간별 추이' + (ids ? ' · ' + label : ''));
   const seg = mk('span', {class: 'seg'}, hh);
   [['t', '총자산'], ['p', '평가손익']].forEach(([k, l]) => { const b = mk('button', {type: 'button', 'aria-pressed': String((ui.histMode || 't') === k)}, seg, l); b.addEventListener('click', () => { ui.histMode = k; saveUi(); render(); }); });
+  const nowRow=mk('div',{class:'row',style:'margin:10px 0'},card);
+  const nowBtn=mk('button',{type:'button'},nowRow,historyNowBusy?'기록 중…':'현재 값 기록'); nowBtn.disabled=historyNowBusy; nowBtn.addEventListener('click',recordHistoryNow);
+  mk('span',{class:'sub'},nowRow,'누른 시각의 시트 값으로 오늘 기록을 갱신합니다.');
   const help = mk('details', {class: 'history-help'}, card);
   mk('summary', {}, help, '기록 기준과 수익률 안내');
   mk('p', {class: 'sub', style: 'margin:2px 0 10px'}, help, (getSync() ? '구글 시트가 평일 정해진 시각(한국시간)에 시세 시트 값으로 기록한 값입니다. ' : '페이지를 연 날의 시세·환율로 하루 한 번 기록한 값입니다(이 브라우저에 저장). 매일 정해진 시각에 기록하려면 기기 간 동기화를 설정하고 Apps Script를 최신으로 배포하세요. ') + '입출금과 매매도 총자산에 그대로 반영되므로, 수익 흐름은 "평가손익"으로 보세요.');
@@ -1371,7 +1387,7 @@ function renderHistory(parent, ids, label) {
   el('polyline', {points: days.map(d => X(d).toFixed(1) + ',' + Y(H[d][mode]).toFixed(1)).join(' '), fill: 'none', stroke: 'var(--s1)', 'stroke-width': '2.2', 'stroke-linejoin': 'round'});
   days.forEach(d => {
     const rst = !!H[d].r, c = el('circle', {cx: X(d).toFixed(1), cy: Y(H[d][mode]).toFixed(1), r: days.length > 60 ? 2 : 3.5, fill: rst ? 'var(--surface)' : 'var(--s1)', stroke: rst ? 'var(--s1)' : 'var(--surface)', 'stroke-width': rst ? '1.2' : '1.5', tabindex: '0'});
-    const r = H[d]; hover(c, d, [{label: '총자산', value: money('KRW', r.t)}, {label: '평가손익', value: money('KRW', r.p)}, {label: '현금', value: money('KRW', r.c)}].concat(r.m ? [{label: '제외 종목', value: r.m + '개(시세·환율 없음)'}] : [], rst ? [{label: '구분', value: '복원값(추정)'}] : []));
+    const r = H[d]; hover(c, d, [{label: '총자산', value: money('KRW', r.t)}, {label: '평가손익', value: money('KRW', r.p)}, {label: '현금', value: money('KRW', r.c)}].concat(r.at?[{label:'기록 시각',value:r.at}]:[],r.m ? [{label: '제외 종목', value: r.m + '개(시세·환율 없음)'}] : []), rst ? [{label: '구분', value: '복원값(추정)'}] : []);
   });
   card.appendChild(svg);
   const last = days[days.length - 1], first = days[0], dv = vals[vals.length - 1] - vals[0];

@@ -1373,8 +1373,9 @@ function renderHistory(parent, ids, label) {
   const NS = 'http://www.w3.org/2000/svg', W = portfolioTheme && innerWidth >= 700 ? 800 : 420, Ht = 240, L = 58, R = 12, Tp = 12, B = 28;
   let mn = Math.min(...vals), mx = Math.max(...vals); if (mode === 'p') { mn = Math.min(mn, 0); mx = Math.max(mx, 0); }
   if (mx === mn) { mx += 1; mn -= 1; } const pad = (mx - mn) * 0.08; mn -= pad; mx += pad;
-  const t0 = new Date(days[0]).getTime(), t1 = new Date(days[days.length - 1]).getTime(), tsp = (t1 - t0) || 1;
-  const X = d => L + (new Date(d).getTime() - t0) / tsp * (W - L - R), Y = v => Tp + (1 - (v - mn) / (mx - mn)) * (Ht - Tp - B);
+  // 기록된 날마다 한 칸씩: 주말·휴장일·빠진 날짜가 있어도 점 사이 간격은 같다.
+  const dayIndex = new Map(days.map((d, i) => [d, i]));
+  const X = d => L + dayIndex.get(d) / (days.length - 1) * (W - L - R), Y = v => Tp + (1 - (v - mn) / (mx - mn)) * (Ht - Tp - B);
   const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', '0 0 ' + W + ' ' + Ht); svg.setAttribute('width', '100%'); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', (mode === 't' ? '총자산' : '평가손익') + ' 추이'); svg.style.display = 'block'; svg.style.maxWidth = '100%';
   const el = (n, a, tx) => { const e = document.createElementNS(NS, n); Object.keys(a).forEach(k => e.setAttribute(k, a[k])); if (tx != null) e.textContent = tx; svg.appendChild(e); return e; };
   for (let i = 0; i <= 3; i++) { const v = mn + (mx - mn) * i / 3, y = Y(v); el('line', {x1: L, x2: W - R, y1: y, y2: y, stroke: 'var(--axis)', 'stroke-opacity': '0.35', 'stroke-width': '1'}); el('text', {x: L - 6, y: y + 4, 'text-anchor': 'end', 'font-size': '13', fill: 'var(--muted)'}, shortKRW(v)); }

@@ -108,22 +108,33 @@ function histSheet_(ss) {
   if (sh.getRange('I1').getValue() !== '계좌별') { sh.getRange('H1').setValue('구분'); sh.getRange('I1').setValue('계좌별'); }
   return sh;
 }
+function upsertHistoryToday_(sh, row) {
+  const last=sh.getLastRow(), today=row[0], matches=[];
+  if(last>=2) sh.getRange(2,1,last-1,1).getDisplayValues().forEach((r,i)=>{if(String(r[0])===today) matches.push(i+2);});
+  if(matches.length) {
+    sh.getRange(matches[0],1,1,row.length).setValues([row]);
+    // 과거 실행으로 같은 날짜가 중복됐다면 오늘 행만 하나로 정리한다.
+    for(let i=matches.length-1;i>=1;i--) sh.deleteRow(matches[i]);
+  } else sh.appendRow(row);
+}
 function recordDaily() {
   const today = Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd');
   const dow = +Utilities.formatDate(new Date(), 'Asia/Seoul', 'u'); // 1=월 ... 7=일
   if (dow >= 6) return; // 주말은 건너뜀
+  const lock=LockService.getScriptLock(); lock.waitLock(25000);
+  try {
   const d = load_().data, snap = d && d.snapshot;
   if (!snap || !snap.holdings || !snap.holdings.length) throw new Error('대시보드가 보유 현황을 아직 올리지 않았습니다. 대시보드의 기기 간 동기화에서 "지금 서버로 저장"을 눌러 주세요.');
   const ss = SpreadsheetApp.openById(SHEET_ID);
   SpreadsheetApp.flush();
   const src = ss.getSheets().filter(x => x.getSheetId() === 0)[0] || ss.getSheets()[0];
   const rec = calc_(snap, src.getDataRange().getDisplayValues());
-  const sh = histSheet_(ss), last = sh.getLastRow();
+  const sh = histSheet_(ss);
   const acc = Object.keys(rec.a || {}).length ? JSON.stringify(rec.a) : '';
   const at=Utilities.formatDate(new Date(),'Asia/Seoul','yyyy-MM-dd HH:mm:ss');
   sh.getRange('J1').setValue('기록시각');
-  if (last >= 2 && String(sh.getRange(last, 1).getDisplayValue()) === today) { sh.getRange(last, 1, 1, 7).setValues([[today, rec.t, rec.s, rec.c, rec.p, rec.k, rec.m]]); sh.getRange(last, 9, 1, 2).setValues([[acc,at]]); }
-  else sh.appendRow([today, rec.t, rec.s, rec.c, rec.p, rec.k, rec.m, '', acc, at]);
+  upsertHistoryToday_(sh,[today, rec.t, rec.s, rec.c, rec.p, rec.k, rec.m, '', acc, at]);
+  } finally {lock.releaseLock();}
 }
 // 화면 버튼: 예약 실행과 별도로 현재 시트 값으로 오늘 기록을 갱신한다.
 function recordHistoryNow_() {
@@ -137,12 +148,10 @@ function recordHistoryNow_() {
     SpreadsheetApp.flush();
     const src=ss.getSheets().filter(x=>x.getSheetId()===0)[0]||ss.getSheets()[0];
     const rec=calc_(snap,src.getDataRange().getDisplayValues());
-    const sh=histSheet_(ss),last=sh.getLastRow();
+    const sh=histSheet_(ss);
     sh.getRange('J1').setValue('기록시각');
     const row=[today,rec.t,rec.s,rec.c,rec.p,rec.k,rec.m,'',Object.keys(rec.a||{}).length?JSON.stringify(rec.a):'',at];
-    let ix=0;
-    if(last>=2){const dates=sh.getRange(2,1,last-1,1).getDisplayValues();ix=dates.findIndex(r=>String(r[0])===today)+2;}
-    if(ix>=2) sh.getRange(ix,1,1,row.length).setValues([row]); else sh.appendRow(row);
+    upsertHistoryToday_(sh,row);
     return {ok:true,date:today,at,record:rec};
   } finally {lock.releaseLock();}
 }

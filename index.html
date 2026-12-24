@@ -2249,7 +2249,10 @@ function anaCreditData(out, msgs, per) {
   const cc = mk('div', {class: 'card'}, out); mk('h2', {}, cc, '코스피 신용잔고');
   mk('p', {class: 'sub', style: 'margin:4px 0 8px'}, cc, hasC ? credit.rows.length + '일치 · ' + credit.rows[0][0] + ' ~ ' + credit.rows[credit.rows.length - 1][0] + ' · ' + credit.src : '아직 자료가 없습니다.');
   const rb = mk('div', {class: 'row'}, cc);
-  if (getSync()) { const pb = mk('button', {type: 'button', class: 'primary'}, rb, ana.busy ? '불러오는 중…' : '공공데이터로 자동 갱신'); pb.disabled = ana.busy; pb.addEventListener('click', () => pullCredit(true, true)); }
+  if (getSync()) {
+    const pb = mk('button', {type: 'button', class: 'primary'}, rb, ana.busy ? '불러오는 중…' : '공공데이터로 자동 갱신'); pb.disabled = ana.busy; pb.addEventListener('click', () => pullCredit(true, true));
+    const sb = mk('button', {type: 'button'}, rb, '시트에서 불러오기'); sb.disabled = ana.busy; sb.addEventListener('click', () => pullCredit(true, false));
+  }
   const ub = mk('button', {type: 'button', class: getSync() ? '' : 'primary'}, rb, '엑셀/CSV 올리기'); ub.addEventListener('click', () => { $('file3').value = ''; $('file3').click(); });
   if (ana.msg) msgs.unshift(ana.msg);
   msgs.forEach(m => mk('p', {class: 'sub', style: 'margin:8px 0 0;color:var(--warn-ink)'}, cc, m));

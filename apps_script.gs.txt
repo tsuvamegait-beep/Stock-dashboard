@@ -310,31 +310,47 @@ function saveCredit_(rows) {
   } finally { lock.releaseLock(); }
 }
 
-/* ===== 코스피 신용잔고 자동 수집: 금융투자협회 FreeSIS "신용공여 잔고 추이"(STATSCU0100000070) =====
- * 화면 뒤에서 쓰는 조회 주소에 날짜 범위를 보내면 일별 값이 옵니다(단위 백만원).
- * 열: TMPV1 날짜, TMPV2 신용거래융자 전체, TMPV3 유가증권(=코스피), TMPV4 코스닥, TMPV5~7 대주, TMPV8 청약자금, TMPV9 예탁증권담보융자
- * 대시보드가 ?credit=1&refresh=1 로 부르거나, setupCreditTrigger를 한 번 실행하면 매일 저녁 자동으로 시트에 쌓입니다. */
-const KOFIA_URL = 'https://freesis.kofia.or.kr/meta/getMetaDataList.do';
-function fetchKofiaCredit_(fromYmd, toYmd) { // 'yyyyMMdd' 두 개 → [['yyyy-MM-dd', 조원], ...]
-  const res = UrlFetchApp.fetch(KOFIA_URL, {
-    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-    // tmpV40/tmpV41(표시 단위: 백만원)이 빠지면 날짜만 오고 값은 전부 null로 옵니다
-    payload: JSON.stringify({dmSearch: {OBJ_NM: 'STATSCU0100000070BO', tmpV1: 'D', tmpV45: fromYmd, tmpV46: toYmd, tmpV40: '1000000', tmpV41: '1'}})
-  });
-  const code = res.getResponseCode(), txt = res.getContentText();
-  if (code !== 200) throw new Error('금투협 응답 ' + code + ' ' + txt.slice(0, 120));
-  let j; try { j = JSON.parse(txt); } catch (e) { throw new Error('금투협 응답이 JSON이 아님: ' + txt.slice(0, 120)); }
-  const list = (j && j.ds1) || [];
-  return list.filter(r => /^\d{8}$/.test(String(r.TMPV1)) && typeof r.TMPV3 === 'number' && r.TMPV3 > 0)
-    .map(r => { const d = String(r.TMPV1); return [d.slice(0, 4) + '-' + d.slice(4, 6) + '-' + d.slice(6, 8), Math.round(r.TMPV3 / 1e4) / 100]; });
+/* ===== 코스피 신용잔고 자동 수집: 공공데이터포털 공식 "신용공여잔고추이" API =====
+ * FreeSIS의 비공식 내부 주소는 Google 서버에서 연결되지 않아 사용하지 않습니다.
+ * 준비: Apps Script 프로젝트 설정 > 스크립트 속성 > DATA_GO_KR_API_KEY (공공데이터포털 인증키).
+ * crdTrFingScrs = 유가증권(코스피) 신용거래융자 잔고, 단위 원 → 조원.
+ * 대시보드가 ?credit=1&refresh=1 로 부르거나, setupCreditTrigger를 실행하면 시트에 쌓입니다. */
+const KOFIA_API_URL = 'https://apis.data.go.kr/1160100/service/GetKofiaStatisticsInfoService/getGrantingOfCreditBalanceInfo';
+function fetchKofiaCredit_(fromYmd, toYmd) { // 'yyyyMMdd' 두 개(끝 날짜 포함) → [['yyyy-MM-dd', 조원], ...]
+  const rawKey = String(PropertiesService.getScriptProperties().getProperty('DATA_GO_KR_API_KEY') || '').trim();
+  if (!rawKey) throw new Error('Apps Script 스크립트 속성에 DATA_GO_KR_API_KEY를 설정하세요(공공데이터포털 금융위원회_금융투자협회종합통계정보 활용신청).');
+  // 포털에서 복사한 Encoding 키와 Decoding 키를 모두 한 번만 URL 인코딩합니다.
+  let decodedKey = rawKey;
+  try { decodedKey = decodeURIComponent(rawKey); } catch (e) { /* 이미 디코딩된 키 */ }
+  const endExclusive = Utilities.formatDate(new Date(Date.UTC(+toYmd.slice(0, 4), +toYmd.slice(4, 6) - 1, +toYmd.slice(6, 8) + 1)), 'UTC', 'yyyyMMdd');
+  const rows = [], pageSize = 500;
+  for (let page = 1; page <= 10; page++) {
+    const url = KOFIA_API_URL + '?serviceKey=' + encodeURIComponent(decodedKey) + '&resultType=json&beginBasDt=' + fromYmd + '&endBasDt=' + endExclusive + '&numOfRows=' + pageSize + '&pageNo=' + page;
+    let res;
+    try { res = UrlFetchApp.fetch(url, {muteHttpExceptions: true}); }
+    catch (e) { throw new Error('공공데이터포털 연결 실패. Apps Script 외부 요청 권한과 API 주소를 확인하세요.'); }
+    if (res.getResponseCode() !== 200) throw new Error('공공데이터포털 HTTP ' + res.getResponseCode() + ' 오류. 인증키의 활용신청 상태를 확인하세요.');
+    let j;
+    try { j = JSON.parse(res.getContentText()); } catch (e) { throw new Error('공공데이터포털이 JSON 대신 다른 응답을 보냈습니다. 인증키와 resultType을 확인하세요.'); }
+    const hdr = j && j.response && j.response.header;
+    if (!hdr || String(hdr.resultCode) !== '00') throw new Error('공공데이터포털 오류: ' + String(hdr && hdr.resultMsg || '응답 형식 오류').slice(0, 120));
+    const body = j.response.body || {}, items = body.items && (body.items.item || body.items) || [];
+    const list = Array.isArray(items) ? items : [items];
+    list.forEach(r => {
+      const d = String(r && r.basDt || ''), won = Number(r && r.crdTrFingScrs);
+      if (/^\d{8}$/.test(d) && Number.isFinite(won) && won > 0) rows.push([d.slice(0, 4) + '-' + d.slice(4, 6) + '-' + d.slice(6, 8), Math.round(won / 1e8) / 1e4]);
+    });
+    if (page * pageSize >= (+body.totalCount || 0)) break;
+  }
+  return rows;
 }
 function updateCredit_() {
   const tz = 'Asia/Seoul', ymd = t => Utilities.formatDate(new Date(t), tz, 'yyyyMMdd'), now = Date.now();
   const sh = SpreadsheetApp.openById(SHEET_ID).getSheetByName(CREDIT_NAME);
   const have = sh && sh.getLastRow() > 1;
-  // 금투협은 짧은 시간에 여러 번 요청하면 잠시 막으므로 요청은 한 번: 시트가 비어 있으면 360일, 있으면 최근 3주(정정 반영)
+  // 시트가 비어 있으면 360일, 있으면 최근 3주(정정 반영)
   const rows = fetchKofiaCredit_(ymd(now - (have ? 21 : 360) * 864e5), ymd(now));
-  if (!rows.length) return {ok: false, error: '금투협에서 받은 값이 없습니다(응답은 왔지만 자료가 비어 있음)'};
+  if (!rows.length) return {ok: false, error: '공공데이터포털에서 받은 코스피 신용잔고가 없습니다(응답은 왔지만 자료가 비어 있음)'};
   const r = saveCredit_(rows);
   return {ok: r.ok, fetched: rows.length, latest: rows.map(x => x[0]).sort().pop(), error: r.error};
 }
